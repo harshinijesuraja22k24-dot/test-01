@@ -1,0 +1,89 @@
+name: Build Android APK (No Flutter / No Android Studio)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'first90/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'Optional deployed backend API base URL (e.g. https://first90-app.onrender.com)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK (CLI only)
+        uses: android-actions/setup-android@v3
+
+      - name: Build First90 web bundle
+        working-directory: first90
+        env:
+          VITE_API_URL: ${{ github.event.inputs.api_base_url || '' }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Wrap web bundle into Android project with Capacitor 7
+        working-directory: first90
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          npx cap sync android
+
+      - name: Compile signed debug APK via Gradle
+        working-directory: first90/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Copy & verify APK in apk/ folder
+        run: |
+          cp first90/android/app/build/outputs/apk/debug/app-debug.apk apk/first90-1.0.0.apk
+          ls -lh apk/first90-1.0.0.apk
+          unzip -l apk/first90-1.0.0.apk | head -n 20
+
+      - name: Upload APK as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: first90-android-apk
+          path: apk/first90-1.0.0.apk
+          retention-days: 30
+
+      - name: Commit APK to apk/ folder in repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk/first90-1.0.0.apk
+          if git diff --cached --quiet; then
+            echo "APK unchanged, skipping commit."
+          else
+            git commit -m "build(apk): generate First90 Android APK [skip ci]"
+            git pull --rebase origin main
+            git push origin main
+          fi

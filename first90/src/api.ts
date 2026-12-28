@@ -1,6 +1,7 @@
 import type { AppStatePayload, User } from './types';
 
 const TOKEN_KEY = 'first90_token';
+export const API_BASE = String(import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export function getStoredToken(): string {
   try {
@@ -27,7 +28,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(path, {
+  const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     credentials: 'include',
     headers,

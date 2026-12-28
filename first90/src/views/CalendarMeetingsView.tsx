@@ -13,7 +13,7 @@ import {
   ListChecks,
 } from 'lucide-react';
 import type { AppStatePayload, Meeting, Workspace } from '../types';
-import { api } from '../api';
+import { API_BASE, api } from '../api';
 import { Badge, Button, Card, InputField, Modal, PageHeader, SelectField, TextAreaField } from '../components/UI';
 import { formatDate, todayISO } from '../utils';
 
@@ -246,7 +246,7 @@ export function CalendarMeetingsView({
                       {m.status === 'Completed' ? 'Reopen' : 'Mark Done'}
                     </Button>
                     <a
-                      href={`/api/meetings/${m.id}/ics`}
+                      href={`${API_BASE}/api/meetings/${m.id}/ics`}
                       className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
                       title="Export to calendar (.ics)"
                     >

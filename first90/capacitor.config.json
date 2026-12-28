@@ -1,0 +1,8 @@
+{
+  "appId": "com.first90.app",
+  "appName": "First90",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
