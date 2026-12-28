@@ -1,7 +1,73 @@
 import type { AppStatePayload, User } from './types';
 
 const TOKEN_KEY = 'first90_token';
-export const API_BASE = String(import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const CUSTOM_API_URL_KEY = 'first90_api_url';
+
+function normalizeUrl(raw: unknown): string {
+  const value = String(raw || '').trim().replace(/\/+$/, '');
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function isNativeCapacitorApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  };
+  try {
+    if (typeof win.Capacitor?.isNativePlatform === 'function') {
+      return win.Capacitor.isNativePlatform();
+    }
+    const platform = win.Capacitor?.getPlatform?.();
+    if (platform && platform !== 'web') return true;
+  } catch {
+    // ignore runtime probe errors
+  }
+  const { protocol, hostname } = window.location;
+  return protocol === 'capacitor:' || (hostname === 'localhost' && window.location.port === '');
+}
+
+const BUILD_API_BASE = normalizeUrl(import.meta.env.VITE_API_URL);
+
+export function getApiBase(): string {
+  if (BUILD_API_BASE) return BUILD_API_BASE;
+  if (isNativeCapacitorApp()) {
+    try {
+      const saved = normalizeUrl(localStorage.getItem(CUSTOM_API_URL_KEY));
+      if (saved) return saved;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return '';
+}
+
+export function setCustomApiBase(url: string): string {
+  const normalized = normalizeUrl(url);
+  if (url.trim() && !normalized) {
+    throw new Error('Please enter a valid backend URL starting with https:// or http://.');
+  }
+  try {
+    if (normalized) localStorage.setItem(CUSTOM_API_URL_KEY, normalized);
+    else localStorage.removeItem(CUSTOM_API_URL_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  return normalized;
+}
+
+export function isApiConfigured(): boolean {
+  return Boolean(getApiBase()) || !isNativeCapacitorApp();
+}
+
+// Kept for convenience where read synchronously; prefer getApiBase() for runtime changes
+export const API_BASE = BUILD_API_BASE;
 
 export function getStoredToken(): string {
   try {
@@ -20,34 +86,180 @@ export function setStoredToken(token: string) {
   }
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status = 0) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function isLikelyHtml(text: string): boolean {
+  const sample = text.trimStart().slice(0, 120).toLowerCase();
+  return sample.startsWith('<!doctype html') || sample.startsWith('<html') || sample.startsWith('<head') || sample.startsWith('<body');
+}
+
+function statusFallbackMessage(status: number): string {
+  if (status === 400) return 'Please check the information you entered and try again.';
+  if (status === 401) return 'Your session has expired or your credentials are invalid. Please sign in again.';
+  if (status === 403) return 'You do not have permission to perform this action.';
+  if (status === 404) return 'The requested service endpoint was not found. Please check the backend server URL.';
+  if (status === 408 || status === 504) return 'The server took too long to respond. Please try again in a moment.';
+  if (status === 409) return 'This record already exists. Please review your details and try again.';
+  if (status === 413) return 'The request data is too large. Please shorten your input and try again.';
+  if (status === 429) return 'Too many requests right now. Please wait a moment and try again.';
+  if (status >= 500) return 'The First90 server is temporarily unavailable. Please try again shortly.';
+  return `Request failed with status ${status}. Please try again.`;
+}
+
+function parseJsonSafely<T>(rawText: string, contentType: string, status: number): T {
+  const trimmed = rawText.trim();
+  const expectsJson = contentType.toLowerCase().includes('application/json');
+
+  if (!trimmed) {
+    if (status === 204 || status === 205) {
+      return {} as T;
+    }
+    throw new ApiError('The server returned an empty response. Please try again.', status);
+  }
+
+  if (isLikelyHtml(trimmed)) {
+    throw new ApiError(
+      isNativeCapacitorApp() && !getApiBase()
+        ? 'No backend server URL is configured for this Android app. Open Server Settings on the sign-in screen and enter your deployed First90 HTTPS backend URL.'
+        : 'Received a web page instead of API data. Please verify your deployed backend URL (VITE_API_URL) and try again.',
+      status,
+    );
+  }
+
+  if (!expectsJson && !(trimmed.startsWith('{') || trimmed.startsWith('['))) {
+    throw new ApiError('The server returned an unexpected response format instead of JSON. Please try again.', status);
+  }
+
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new ApiError('The server returned an invalid data response. Please try again shortly.', status);
+  }
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const base = getApiBase();
+  if (!base && isNativeCapacitorApp()) {
+    throw new ApiError(
+      'Backend server URL is not configured in this Android build. Enter your deployed First90 server URL (https://...) in Server Connection below.',
+      0,
+    );
+  }
+
   const token = getStoredToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    Accept: 'application/json',
     ...((options.headers as Record<string, string>) || {}),
   };
+  if (options.body !== undefined && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      ...options,
+      credentials: 'include',
+      headers,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('The request timed out. Please check your connection and try again.', 0);
+    }
+    throw new ApiError(
+      base
+        ? `Unable to reach the First90 server at ${base}. Please check your internet connection and verify the server is running.`
+        : 'Unable to reach the First90 server. Please check your internet connection and try again.',
+      0,
+    );
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  let rawText = '';
+  try {
+    rawText = await res.text();
+  } catch {
+    throw new ApiError('Connection was interrupted while reading the server response. Please try again.', res.status);
+  }
 
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const data = await res.json();
-      if (data?.error) message = data.error;
-    } catch {
-      // ignore json parse errors
+    const trimmed = rawText.trim();
+    let errorMessage = '';
+    if (trimmed && !isLikelyHtml(trimmed)) {
+      if (contentType.toLowerCase().includes('application/json') || trimmed.startsWith('{')) {
+        try {
+          const data = JSON.parse(trimmed) as { error?: unknown; message?: unknown };
+          if (typeof data?.error === 'string' && data.error.trim()) {
+            errorMessage = data.error.trim();
+          } else if (typeof data?.message === 'string' && data.message.trim()) {
+            errorMessage = data.message.trim();
+          }
+        } catch {
+          // fall through to clean status message
+        }
+      }
     }
-    throw new Error(message);
+    if (!errorMessage && isLikelyHtml(trimmed) && isNativeCapacitorApp() && !base) {
+      errorMessage = 'No backend server URL is configured for this Android app.';
+    }
+    throw new ApiError(errorMessage || statusFallbackMessage(res.status), res.status);
   }
-  return res.json();
+
+  return parseJsonSafely<T>(rawText, contentType, res.status);
+}
+
+export async function downloadMeetingIcs(meetingId: string, filename = 'first90-meeting.ics'): Promise<void> {
+  const base = getApiBase();
+  if (!base && isNativeCapacitorApp()) {
+    throw new ApiError('Backend server URL is not configured in this Android app.', 0);
+  }
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/meetings/${meetingId}/ics`, {
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    throw new ApiError('Unable to download the calendar file. Please check your internet connection.', 0);
+  }
+
+  if (!res.ok) {
+    throw new ApiError(statusFallbackMessage(res.status), res.status);
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const body = await res.text();
+  if (isLikelyHtml(body) || (!contentType.includes('text/calendar') && !body.includes('BEGIN:VCALENDAR'))) {
+    throw new ApiError('The server did not return a valid calendar (.ics) file.', res.status);
+  }
+
+  const blob = new Blob([body], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export const api = {
+  // Health
+  health: () => request<{ status: string; service: string; environment?: string }>('/api/health'),
+
   // Auth
   me: () => request<AppStatePayload>('/api/auth/me'),
   login: (body: { email: string; password: string }) => request<AppStatePayload>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),

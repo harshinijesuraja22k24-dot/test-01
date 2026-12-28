@@ -13,7 +13,7 @@ import {
   ListChecks,
 } from 'lucide-react';
 import type { AppStatePayload, Meeting, Workspace } from '../types';
-import { API_BASE, api } from '../api';
+import { api, downloadMeetingIcs } from '../api';
 import { Badge, Button, Card, InputField, Modal, PageHeader, SelectField, TextAreaField } from '../components/UI';
 import { formatDate, todayISO } from '../utils';
 
@@ -245,14 +245,22 @@ export function CalendarMeetingsView({
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {m.status === 'Completed' ? 'Reopen' : 'Mark Done'}
                     </Button>
-                    <a
-                      href={`${API_BASE}/api/meetings/${m.id}/ics`}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await downloadMeetingIcs(m.id, `first90-${m.date.replace(/-/g, '')}.ics`);
+                          notify('Calendar invite (.ics) downloaded');
+                        } catch (err) {
+                          notify(err instanceof Error ? err.message : 'Could not export calendar invite', 'error');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
                       title="Export to calendar (.ics)"
                     >
                       <Download className="w-3.5 h-3.5" />
                       .ics
-                    </a>
+                    </button>
                   </div>
                 </Card>
               ))}

@@ -10,7 +10,7 @@ import {
   Bot,
   ShieldCheck,
 } from 'lucide-react';
-import { api, setStoredToken } from '../api';
+import { api, getApiBase, isApiConfigured, isNativeCapacitorApp, setCustomApiBase, setStoredToken } from '../api';
 import type { AppStatePayload } from '../types';
 import { DEPARTMENTS, EXPERIENCE_LEVELS, JOB_SUGGESTIONS, todayISO } from '../utils';
 import { Button, InputField, SelectField } from './UI';
@@ -20,6 +20,39 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (payload: AppSt
   const [step, setStep] = useState<1 | 2>(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [serverPanelOpen, setServerPanelOpen] = useState(() => !isApiConfigured());
+  const [serverUrlInput, setServerUrlInput] = useState(() => getApiBase());
+  const [serverStatus, setServerStatus] = useState('');
+  const [serverTesting, setServerTesting] = useState(false);
+
+  const isNative = isNativeCapacitorApp();
+  const hasApiConfig = isApiConfigured();
+
+  const handleSaveServerUrl = async () => {
+    setError('');
+    setServerStatus('');
+    let normalized = '';
+    try {
+      normalized = setCustomApiBase(serverUrlInput);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid backend server URL.');
+      return;
+    }
+    if (!normalized) {
+      setServerStatus('Cleared saved server URL.');
+      return;
+    }
+    setServerTesting(true);
+    try {
+      const h = await api.health();
+      setServerStatus(`Connected to ${h.service || 'First90 API'} (${h.status}).`);
+      setServerPanelOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not verify backend server health.');
+    } finally {
+      setServerTesting(false);
+    }
+  };
 
   // Login form
   const [loginEmail, setLoginEmail] = useState('');
@@ -200,9 +233,48 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (payload: AppSt
             </button>
           </div>
 
+          {isNative && !hasApiConfig && !serverPanelOpen && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
+              Backend server URL is not set in this Android build.{' '}
+              <button type="button" onClick={() => setServerPanelOpen(true)} className="underline font-semibold cursor-pointer">
+                Configure Server URL
+              </button>
+            </div>
+          )}
+
+          {serverStatus && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-700">
+              {serverStatus}
+            </div>
+          )}
+
           {error && (
             <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
               {error}
+            </div>
+          )}
+
+          {isNative && serverPanelOpen && (
+            <div className="mb-5 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-slate-800">Server Connection (Android)</p>
+                {hasApiConfig && (
+                  <button type="button" onClick={() => setServerPanelOpen(false)} className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer">
+                    Close
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Enter your deployed First90 backend URL (HTTPS, e.g. <code>https://your-service.onrender.com</code>). Do not use <code>localhost</code> on a physical phone.
+              </p>
+              <InputField
+                placeholder="https://your-first90-server.example.com"
+                value={serverUrlInput}
+                onChange={(e) => setServerUrlInput(e.target.value)}
+              />
+              <Button type="button" size="sm" variant="secondary" className="w-full" onClick={handleSaveServerUrl} disabled={serverTesting}>
+                {serverTesting ? 'Checking Server...' : 'Save & Test Connection'}
+              </Button>
             </div>
           )}
 
@@ -369,6 +441,18 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (payload: AppSt
                 </Button>
               </div>
             </form>
+          )}
+
+          {isNative && !serverPanelOpen && (
+            <div className="mt-5 pt-4 border-t border-slate-100 text-center">
+              <button
+                type="button"
+                onClick={() => setServerPanelOpen(true)}
+                className="text-xs text-slate-500 hover:text-blue-700 font-medium cursor-pointer"
+              >
+                {getApiBase() ? `Connected server: ${getApiBase()} · Change` : 'Configure Backend Server URL'}
+              </button>
+            </div>
           )}
         </div>
       </div>

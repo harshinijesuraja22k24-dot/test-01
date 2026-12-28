@@ -48,20 +48,22 @@ app.use((req, res, next) => {
   next();
 });
 
-// Configurable CORS for split-origin deployments (same-origin by default)
-const ALLOWED_ORIGINS = new Set(
-  String(process.env.ALLOWED_ORIGINS || '')
+// Configurable CORS for split-origin & Capacitor Android deployments
+const DEFAULT_CAPACITOR_ORIGINS = ['https://localhost', 'capacitor://localhost'];
+const ALLOWED_ORIGINS = new Set([
+  ...DEFAULT_CAPACITOR_ORIGINS,
+  ...String(process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
-);
+]);
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin && ALLOWED_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,Accept');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
   }
   return next();
@@ -862,14 +864,37 @@ app.delete('/api/ai/chat', requireAuth, (req, res) => {
   res.json(workspacePayload(req.user, req.workspace));
 });
 
+// ---------- JSON 404 for unknown API routes ----------
+app.all('/api/{*splat}', (_req, res) => {
+  return res.status(404).json({ error: 'API endpoint not found.' });
+});
+
 // ---------- Production Static Serving ----------
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('/{*splat}', (req, res) => {
-    if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Endpoint not found' });
+    if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'API endpoint not found.' });
     return res.sendFile(path.join(DIST_DIR, 'index.html'));
   });
 }
+
+// ---------- Global JSON Error Handler ----------
+app.use((err, req, res, _next) => {
+  if (res.headersSent) return;
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON request payload.' });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload is too large.' });
+  }
+  console.error(`[API Error] ${req.method} ${req.path}:`, err?.message || err);
+  if (req.path.startsWith('/api/')) {
+    return res.status(err?.status || 500).json({
+      error: 'Unexpected server error. Please try again shortly.',
+    });
+  }
+  return res.status(err?.status || 500).json({ error: 'Unexpected server error.' });
+});
 
 app.listen(PORT, () => {
   console.log(`First90 API server running on http://localhost:${PORT}`);
