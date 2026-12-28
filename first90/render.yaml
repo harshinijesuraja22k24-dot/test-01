@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: first90-app
+    runtime: node
+    plan: starter
+    rootDir: first90
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FIRST90_SESSION_SECRET
+        generateValue: true
+      - key: FIRST90_DATA_DIR
+        value: /var/data/first90
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+    disk:
+      name: first90-data
+      mountPath: /var/data/first90
+      sizeGB: 1
