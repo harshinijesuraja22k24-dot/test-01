@@ -38,8 +38,22 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK (CLI only)
-        uses: android-actions/setup-android@v3
+      - name: Configure pre-installed Android SDK (CLI only)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_DIR"
+          ls -la "$SDK_DIR"
+          ls -la "$SDK_DIR/platforms" || true
+          ls -la "$SDK_DIR/build-tools" || true
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$SDK_DIR/platforms/android-35" ]; then
+              "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+            fi
+          fi
 
       - name: Build First90 web bundle
         working-directory: first90
@@ -55,6 +69,7 @@ jobs:
           npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
           npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
       - name: Compile signed debug APK via Gradle
         working-directory: first90/android
@@ -64,9 +79,11 @@ jobs:
 
       - name: Copy & verify APK in apk/ folder
         run: |
+          mkdir -p apk
           cp first90/android/app/build/outputs/apk/debug/app-debug.apk apk/first90-1.0.0.apk
           ls -lh apk/first90-1.0.0.apk
-          unzip -l apk/first90-1.0.0.apk | head -n 20
+          sha256sum apk/first90-1.0.0.apk
+          unzip -l apk/first90-1.0.0.apk | head -n 25
 
       - name: Upload APK as GitHub Actions Artifact
         uses: actions/upload-artifact@v4
@@ -79,7 +96,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add apk/first90-1.0.0.apk
+          git add -f apk/first90-1.0.0.apk
           if git diff --cached --quiet; then
             echo "APK unchanged, skipping commit."
           else
