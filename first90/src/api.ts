@@ -1,4 +1,5 @@
 import type { AppStatePayload, User } from './types';
+import { localApi } from './localEngine';
 
 const TOKEN_KEY = 'first90_token';
 const CUSTOM_API_URL_KEY = 'first90_api_url';
@@ -62,8 +63,17 @@ export function setCustomApiBase(url: string): string {
   return normalized;
 }
 
+export function isStaticGithubPages(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hostname.endsWith('.github.io');
+}
+
+export function isLocalMode(): boolean {
+  return isStaticGithubPages() && !getApiBase();
+}
+
 export function isApiConfigured(): boolean {
-  return Boolean(getApiBase()) || !isNativeCapacitorApp();
+  return Boolean(getApiBase()) || !isNativeCapacitorApp() || isLocalMode();
 }
 
 // Kept for convenience where read synchronously; prefer getApiBase() for runtime changes
@@ -217,6 +227,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export async function downloadMeetingIcs(meetingId: string, filename = 'first90-meeting.ics'): Promise<void> {
+  if (isLocalMode()) {
+    localApi.downloadIcs(meetingId, filename);
+    return;
+  }
   const base = getApiBase();
   if (!base && isNativeCapacitorApp()) {
     throw new ApiError('Backend server URL is not configured in this Android app.', 0);
@@ -258,87 +272,125 @@ export async function downloadMeetingIcs(meetingId: string, filename = 'first90-
 
 export const api = {
   // Health
-  health: () => request<{ status: string; service: string; environment?: string }>('/api/health'),
+  health: () => (isLocalMode() ? localApi.health() : request<{ status: string; service: string; environment?: string }>('/api/health')),
 
   // Auth
-  me: () => request<AppStatePayload>('/api/auth/me'),
-  login: (body: { email: string; password: string }) => request<AppStatePayload>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
-  register: (body: Record<string, unknown>) => request<AppStatePayload>('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
-  demo: () => request<AppStatePayload>('/api/auth/demo', { method: 'POST' }),
-  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  me: () => (isLocalMode() ? localApi.me() : request<AppStatePayload>('/api/auth/me')),
+  login: (body: { email: string; password: string }) =>
+    isLocalMode() ? localApi.login(body) : request<AppStatePayload>('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  register: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.register(body) : request<AppStatePayload>('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  demo: () => (isLocalMode() ? localApi.demo() : request<AppStatePayload>('/api/auth/demo', { method: 'POST' })),
+  logout: () => (isLocalMode() ? localApi.logout() : request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' })),
 
   // Profile & Settings
-  updateProfile: (body: Record<string, unknown>) => request<AppStatePayload>('/api/profile', { method: 'PUT', body: JSON.stringify(body) }),
+  updateProfile: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateProfile(body) : request<AppStatePayload>('/api/profile', { method: 'PUT', body: JSON.stringify(body) }),
   updateAiSettings: (body: { provider: string; model?: string; apiKey?: string }) =>
-    request<{ user: User }>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(body) }),
+    isLocalMode() ? localApi.updateAiSettings(body) : request<{ user: User }>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(body) }),
 
   // Plan
   regeneratePlan: (includeChecklists = true) =>
-    request<AppStatePayload>('/api/plan/regenerate', { method: 'POST', body: JSON.stringify({ includeChecklists }) }),
+    isLocalMode()
+      ? localApi.regeneratePlan(includeChecklists)
+      : request<AppStatePayload>('/api/plan/regenerate', { method: 'POST', body: JSON.stringify({ includeChecklists }) }),
   toggleObjective: (objectiveId: string, body: Record<string, unknown>) =>
-    request<AppStatePayload>(`/api/plan/objectives/${objectiveId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    isLocalMode()
+      ? localApi.toggleObjective(objectiveId, body)
+      : request<AppStatePayload>(`/api/plan/objectives/${objectiveId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   addObjective: (phaseNumber: number, body: { text: string; kpi?: string }) =>
-    request<AppStatePayload>(`/api/plan/phases/${phaseNumber}/objectives`, { method: 'POST', body: JSON.stringify(body) }),
+    isLocalMode()
+      ? localApi.addObjective(phaseNumber, body)
+      : request<AppStatePayload>(`/api/plan/phases/${phaseNumber}/objectives`, { method: 'POST', body: JSON.stringify(body) }),
   deleteObjective: (objectiveId: string) =>
-    request<AppStatePayload>(`/api/plan/objectives/${objectiveId}`, { method: 'DELETE' }),
+    isLocalMode() ? localApi.deleteObjective(objectiveId) : request<AppStatePayload>(`/api/plan/objectives/${objectiveId}`, { method: 'DELETE' }),
 
   // Checklists
   addChecklistItem: (weekNumber: number, body: Record<string, unknown>) =>
-    request<AppStatePayload>(`/api/checklists/${weekNumber}/items`, { method: 'POST', body: JSON.stringify(body) }),
+    isLocalMode()
+      ? localApi.addChecklistItem(weekNumber, body)
+      : request<AppStatePayload>(`/api/checklists/${weekNumber}/items`, { method: 'POST', body: JSON.stringify(body) }),
   updateChecklistItem: (weekNumber: number, itemId: string, body: Record<string, unknown>) =>
-    request<AppStatePayload>(`/api/checklists/${weekNumber}/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    isLocalMode()
+      ? localApi.updateChecklistItem(weekNumber, itemId, body)
+      : request<AppStatePayload>(`/api/checklists/${weekNumber}/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteChecklistItem: (weekNumber: number, itemId: string) =>
-    request<AppStatePayload>(`/api/checklists/${weekNumber}/items/${itemId}`, { method: 'DELETE' }),
+    isLocalMode()
+      ? localApi.deleteChecklistItem(weekNumber, itemId)
+      : request<AppStatePayload>(`/api/checklists/${weekNumber}/items/${itemId}`, { method: 'DELETE' }),
   aiSuggestChecklistItem: (weekNumber: number) =>
-    request<AppStatePayload>(`/api/checklists/${weekNumber}/ai-suggest`, { method: 'POST' }),
+    isLocalMode() ? localApi.aiSuggestChecklistItem(weekNumber) : request<AppStatePayload>(`/api/checklists/${weekNumber}/ai-suggest`, { method: 'POST' }),
 
   // Tasks
-  addTask: (body: Record<string, unknown>) => request<AppStatePayload>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
-  updateTask: (id: string, body: Record<string, unknown>) => request<AppStatePayload>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteTask: (id: string) => request<AppStatePayload>(`/api/tasks/${id}`, { method: 'DELETE' }),
+  addTask: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.addTask(body) : request<AppStatePayload>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }),
+  updateTask: (id: string, body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateTask(id, body) : request<AppStatePayload>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteTask: (id: string) => (isLocalMode() ? localApi.deleteTask(id) : request<AppStatePayload>(`/api/tasks/${id}`, { method: 'DELETE' })),
 
   // Learning
-  addLearning: (body: Record<string, unknown>) => request<AppStatePayload>('/api/learning', { method: 'POST', body: JSON.stringify(body) }),
-  updateLearning: (id: string, body: Record<string, unknown>) => request<AppStatePayload>(`/api/learning/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteLearning: (id: string) => request<AppStatePayload>(`/api/learning/${id}`, { method: 'DELETE' }),
-  aiRecommendLearning: () => request<AppStatePayload>('/api/learning/ai-recommend', { method: 'POST' }),
+  addLearning: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.addLearning(body) : request<AppStatePayload>('/api/learning', { method: 'POST', body: JSON.stringify(body) }),
+  updateLearning: (id: string, body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateLearning(id, body) : request<AppStatePayload>(`/api/learning/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteLearning: (id: string) => (isLocalMode() ? localApi.deleteLearning(id) : request<AppStatePayload>(`/api/learning/${id}`, { method: 'DELETE' })),
+  aiRecommendLearning: () => (isLocalMode() ? localApi.aiRecommendLearning() : request<AppStatePayload>('/api/learning/ai-recommend', { method: 'POST' })),
 
   // Meetings
-  addMeeting: (body: Record<string, unknown>) => request<AppStatePayload>('/api/meetings', { method: 'POST', body: JSON.stringify(body) }),
-  updateMeeting: (id: string, body: Record<string, unknown>) => request<AppStatePayload>(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteMeeting: (id: string) => request<AppStatePayload>(`/api/meetings/${id}`, { method: 'DELETE' }),
+  addMeeting: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.addMeeting(body) : request<AppStatePayload>('/api/meetings', { method: 'POST', body: JSON.stringify(body) }),
+  updateMeeting: (id: string, body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateMeeting(id, body) : request<AppStatePayload>(`/api/meetings/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteMeeting: (id: string) => (isLocalMode() ? localApi.deleteMeeting(id) : request<AppStatePayload>(`/api/meetings/${id}`, { method: 'DELETE' })),
 
   // Stakeholders
-  addStakeholder: (body: Record<string, unknown>) => request<AppStatePayload>('/api/stakeholders', { method: 'POST', body: JSON.stringify(body) }),
-  updateStakeholder: (id: string, body: Record<string, unknown>) => request<AppStatePayload>(`/api/stakeholders/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteStakeholder: (id: string) => request<AppStatePayload>(`/api/stakeholders/${id}`, { method: 'DELETE' }),
+  addStakeholder: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.addStakeholder(body) : request<AppStatePayload>('/api/stakeholders', { method: 'POST', body: JSON.stringify(body) }),
+  updateStakeholder: (id: string, body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateStakeholder(id, body) : request<AppStatePayload>(`/api/stakeholders/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteStakeholder: (id: string) =>
+    isLocalMode() ? localApi.deleteStakeholder(id) : request<AppStatePayload>(`/api/stakeholders/${id}`, { method: 'DELETE' }),
 
   // Journal
-  saveJournal: (body: Record<string, unknown>) => request<AppStatePayload>('/api/journal', { method: 'POST', body: JSON.stringify(body) }),
-  deleteJournal: (id: string) => request<AppStatePayload>(`/api/journal/${id}`, { method: 'DELETE' }),
+  saveJournal: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.saveJournal(body) : request<AppStatePayload>('/api/journal', { method: 'POST', body: JSON.stringify(body) }),
+  deleteJournal: (id: string) => (isLocalMode() ? localApi.deleteJournal(id) : request<AppStatePayload>(`/api/journal/${id}`, { method: 'DELETE' })),
   polishJournal: (id: string) =>
-    request<AppStatePayload & { polished: string; source: string }>(`/api/journal/${id}/polish`, { method: 'POST' }),
+    isLocalMode()
+      ? localApi.polishJournal(id)
+      : request<AppStatePayload & { polished: string; source: string }>(`/api/journal/${id}/polish`, { method: 'POST' }),
 
   // Feedback
-  addFeedback: (body: Record<string, unknown>) => request<AppStatePayload>('/api/feedback', { method: 'POST', body: JSON.stringify(body) }),
-  updateFeedback: (id: string, body: Record<string, unknown>) => request<AppStatePayload>(`/api/feedback/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteFeedback: (id: string) => request<AppStatePayload>(`/api/feedback/${id}`, { method: 'DELETE' }),
+  addFeedback: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.addFeedback(body) : request<AppStatePayload>('/api/feedback', { method: 'POST', body: JSON.stringify(body) }),
+  updateFeedback: (id: string, body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateFeedback(id, body) : request<AppStatePayload>(`/api/feedback/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteFeedback: (id: string) => (isLocalMode() ? localApi.deleteFeedback(id) : request<AppStatePayload>(`/api/feedback/${id}`, { method: 'DELETE' })),
   analyzeFeedback: () =>
-    request<{ summary: string; strengths: string[]; priorities: string[]; source: string }>('/api/feedback/ai-analyze', { method: 'POST' }),
+    isLocalMode()
+      ? localApi.analyzeFeedback()
+      : request<{ summary: string; strengths: string[]; priorities: string[]; source: string }>('/api/feedback/ai-analyze', { method: 'POST' }),
 
   // Milestones / Early Wins
-  addMilestone: (body: Record<string, unknown>) => request<AppStatePayload>('/api/milestones', { method: 'POST', body: JSON.stringify(body) }),
-  updateMilestone: (id: string, body: Record<string, unknown>) => request<AppStatePayload>(`/api/milestones/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  deleteMilestone: (id: string) => request<AppStatePayload>(`/api/milestones/${id}`, { method: 'DELETE' }),
+  addMilestone: (body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.addMilestone(body) : request<AppStatePayload>('/api/milestones', { method: 'POST', body: JSON.stringify(body) }),
+  updateMilestone: (id: string, body: Record<string, unknown>) =>
+    isLocalMode() ? localApi.updateMilestone(id, body) : request<AppStatePayload>(`/api/milestones/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteMilestone: (id: string) => (isLocalMode() ? localApi.deleteMilestone(id) : request<AppStatePayload>(`/api/milestones/${id}`, { method: 'DELETE' })),
 
   // Next-90 Roadmap
-  regenerateRoadmap: () => request<AppStatePayload>('/api/roadmap/regenerate', { method: 'POST' }),
+  regenerateRoadmap: () => (isLocalMode() ? localApi.regenerateRoadmap() : request<AppStatePayload>('/api/roadmap/regenerate', { method: 'POST' })),
   toggleRoadmapItem: (itemId: string, body: Record<string, unknown>) =>
-    request<AppStatePayload>(`/api/roadmap/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    isLocalMode()
+      ? localApi.toggleRoadmapItem(itemId, body)
+      : request<AppStatePayload>(`/api/roadmap/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   addRoadmapItem: (horizonId: string, body: { title: string; category?: string }) =>
-    request<AppStatePayload>(`/api/roadmap/horizons/${horizonId}/items`, { method: 'POST', body: JSON.stringify(body) }),
+    isLocalMode()
+      ? localApi.addRoadmapItem(horizonId, body)
+      : request<AppStatePayload>(`/api/roadmap/horizons/${horizonId}/items`, { method: 'POST', body: JSON.stringify(body) }),
 
   // AI Mentor Chat
-  sendChat: (message: string) => request<AppStatePayload>('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message }) }),
-  clearChat: () => request<AppStatePayload>('/api/ai/chat', { method: 'DELETE' }),
+  sendChat: (message: string) =>
+    isLocalMode() ? localApi.sendChat(message) : request<AppStatePayload>('/api/ai/chat', { method: 'POST', body: JSON.stringify({ message }) }),
+  clearChat: () => (isLocalMode() ? localApi.clearChat() : request<AppStatePayload>('/api/ai/chat', { method: 'DELETE' })),
 };
